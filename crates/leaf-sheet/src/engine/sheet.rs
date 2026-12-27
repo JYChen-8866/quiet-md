@@ -334,25 +334,23 @@ impl Sheet {
         (cols, rows)
     }
 
-    /// Room to keep going past the last thing entered.
-    fn grow(&mut self) {
-        let (cols, rows) = self.used();
-        self.cols = self.cols.max(cols + 4).min(MAX_COLS);
-        self.rows = self.rows.max(rows + 50).min(MAX_ROWS);
-    }
-
     pub fn put(&mut self, p: Pos, cell: Cell) {
         if p.col >= MAX_COLS || p.row >= MAX_ROWS {
             return;
         }
+        let blank = cell.is_blank();
         let cells = Rc::make_mut(&mut self.cells);
-        if cell.is_blank() {
+        if blank {
             cells.remove(&p);
         } else {
             cells.insert(p, cell);
         }
-        if p.col + 1 >= self.cols || p.row + 1 >= self.rows {
-            self.grow();
+        // Like a worksheet's fixed grid, writing inside it (its last row and column included)
+        // never resizes it: rows and columns change only when inserted or deleted. A cell past
+        // the grid (a paste wider or taller than the room left) makes just enough room.
+        if !blank {
+            if p.col >= self.cols { self.cols = p.col + 1; }
+            if p.row >= self.rows { self.rows = p.row + 1; }
         }
     }
 
@@ -457,10 +455,6 @@ impl Sheet {
         } else {
             let floor = used_rows.max(if self.header { 2 } else { 1 });
             self.rows = (i64::from(self.rows) + edit.count).clamp(i64::from(floor), i64::from(MAX_ROWS)) as u32;
-        }
-        // Adding rows or columns when the cells reach the grid's edge leaves room past it, as typing there does.
-        if edit.count > 0 && (used_cols >= self.cols || used_rows >= self.rows) {
-            self.grow();
         }
     }
 

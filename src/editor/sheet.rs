@@ -443,9 +443,18 @@ mod tests {
         }));
         vcx.run_until_parked();
         vcx.update(|window, cx| { window.refresh(); let a = window.draw(cx); a.clear(cx); });
+        // A paste at the grid's last row fills that cell without changing the grid's size.
+        vcx.update(|window, cx| sheet.update(cx, |s, cx| {
+            s.select(Pos::new(0, 38), Pos::new(0, 38));
+            s.paste("9", window, cx);
+            cx.notify();
+        }));
+        vcx.run_until_parked();
+        vcx.update(|window, cx| { window.refresh(); let a = window.draw(cx); a.clear(cx); });
         let doc = editor.read_with(&vcx, |e, _| e.core.doc.clone());
         let BlockKind::Sheet(stored) = &doc.blocks[0].kind else { panic!("not a sheet") };
-        assert_eq!((stored.cols, stored.rows), (12, 39), "the row is gone from the grid's size");
+        assert_eq!((stored.cols, stored.rows), (12, 39), "the row is gone from the grid's size, and the paste kept it");
+        assert!(stored.cells.iter().any(|c| c.col == 0 && c.row == 38 && c.input == "9"), "the paste landed");
         let back = fdl_core::sheet::parse_file(&fdl_core::sheet::write_file(&doc), "预算").unwrap();
         assert!(matches!(&back.blocks[0].kind, BlockKind::Sheet(sh) if (sh.cols, sh.rows) == (12, 39)), "saved and reopened, the smaller grid stays");
     }

@@ -422,6 +422,22 @@ fn deleting_rows_and_columns_shrinks_the_grid() {
 }
 
 #[test]
+fn writing_cells_does_not_resize_the_grid() {
+    let mut s = Sheet::default();
+    s.set_size(12, 40);
+    // Typing or pasting inside the grid — its last row and column too — leaves its size alone.
+    s.enter(pos("B39"), "3");
+    s.enter(pos("L1"), "x");
+    assert_eq!((s.cols(), s.rows()), (12, 40));
+    // Past the grid (a paste larger than the room left) only the axis that overflows grows,
+    // just enough for the cell.
+    s.enter(pos("M1"), "x");
+    assert_eq!((s.cols(), s.rows()), (13, 40));
+    s.enter(pos("A41"), "x");
+    assert_eq!((s.cols(), s.rows()), (13, 41));
+}
+
+#[test]
 fn formulas_follow_inserted_and_deleted_rows() {
     let base = sheet(&[
         ("A1", "1"),
