@@ -23,6 +23,17 @@ use leaf_sheet::{Cell, Pos, SheetData, SheetEvent, SheetPreview, SheetPreviewDat
 /// Height of the thumbnail in the page.
 pub const SHEET_PREVIEW_H: f32 = 260.;
 
+/// A picture's extension from its bytes, among the formats quiet-md stores (jpeg, png, gif, webp,
+/// bmp); None for anything else.
+fn sheet_image_ext(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") { Some("png") }
+    else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) { Some("jpg") }
+    else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") { Some("gif") }
+    else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" { Some("webp") }
+    else if bytes.starts_with(b"BM") { Some("bmp") }
+    else { None }
+}
+
 struct OpenSheet {
     id: BlockId,
     state: Entity<SheetState>,
@@ -121,7 +132,36 @@ impl Editor {
     pub(super) fn open_sheet(&mut self, id: BlockId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(BlockKind::Sheet(sh)) = self.core.block(id).map(|b| b.kind.clone()) else { return };
         let data = sheet_data(&sh);
-        let state = cx.new(|cx| SheetState::with_sheet(data, window, cx));
+        // Pictures are quiet-md's assets: saved through `store_image_in` into the page's assets
+        // folder (`Editor::files_dir`), named by their library path as an image block's `src` is,
+        // and read back through the library (`image_path_in` for a relative path on disk).
+        let root = crate::store::Store::active_dir();
+        let dir = cx.try_global::<crate::shared_store::SharedStore>()
+            .map_or_else(|| fdl_core::library_paths::assets_in(&root), |s| s.assets_path_for(&self.doc_id));
+        let state = cx.new(|cx| {
+            SheetState::with_sheet(data, window, cx).image_store(
+                move |key: &str| {
+                    let p = std::path::Path::new(key);
+                    let path = if p.is_absolute() { p.to_path_buf() } else { fdl_core::library_paths::image_path_in(&root, key)? };
+                    fdl_core::vfs::read(&path).ok()
+                },
+                move |bytes: &[u8], name: &str| {
+                    let stem = std::path::Path::new(name).file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty());
+                    // macOS screenshots may only offer TIFF: stored as lossless PNG, as image blocks do.
+                    let (owned, ext) = if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+                        let im = image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Tiff).decode().map_err(|_| "That file isn’t an image that can be read.".to_string())?;
+                        let mut png = std::io::Cursor::new(Vec::new());
+                        im.write_to(&mut png, image::ImageFormat::Png).map_err(|_| "That file isn’t an image that can be read.".to_string())?;
+                        (Some(png.into_inner()), "png")
+                    } else {
+                        (None, sheet_image_ext(bytes).ok_or_else(|| "That file isn’t an image that can be read.".to_string())?)
+                    };
+                    let bytes = owned.as_deref().unwrap_or(bytes);
+                    let path = crate::pictures::store_image_in(&dir, bytes, ext, stem).map_err(|e| e.to_string())?;
+                    Ok(path.to_string_lossy().into_owned())
+                },
+            )
+        });
         let sub = cx.subscribe_in(&state, window, move |this: &mut Editor, state, ev: &SheetEvent, window, cx| match ev {
             SheetEvent::Changed => {
                 // The block the open sheet belongs to (a reload may have given it a new id).
@@ -184,8 +224,8 @@ impl Editor {
             .formula_bar(true)
             .scrollbars(true)
             .context_menu(true)
-            .images(false)
-            .lightbox(false);
+            .images(true)
+            .lightbox(true);
         div().size_full().bg(Theme::bg_body()).child(sheet).into_any_element()
     }
 }
@@ -346,6 +386,42 @@ mod tests {
         let (scroll, band) = sheet.read_with(&vcx, |s, _| (s.scroll, s.band));
         assert!(scroll[1] > 0.0, "scrolled down: {scroll:?}");
         assert!(band.rows.0 > before.rows.0 && band.rows.0 <= 100 && band.rows.1 > 100, "the band follows the offset: {band:?}");
+    }
+
+    #[test]
+    fn pictures_are_stored_by_quiet_mds_asset_formats() {
+        assert_eq!(super::sheet_image_ext(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]), Some("png"));
+        assert_eq!(super::sheet_image_ext(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
+        assert_eq!(super::sheet_image_ext(b"GIF89a...."), Some("gif"));
+        assert_eq!(super::sheet_image_ext(b"RIFF\0\0\0\0WEBPVP8 "), Some("webp"));
+        assert_eq!(super::sheet_image_ext(b"BM......"), Some("bmp"));
+        assert_eq!(super::sheet_image_ext(b"<svg></svg>"), None);
+    }
+
+    #[gpui::test]
+    fn a_sheet_picture_loads_from_its_library_path(cx: &mut TestAppContext) {
+        // A 1×1 PNG.
+        const PNG: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 4, 0, 0, 0, 181, 28, 12, 2, 0, 0, 0, 11, 73, 68, 65, 84, 120, 218, 99, 100, 248, 15, 0, 1, 5, 1, 1, 39, 24, 227, 102, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+        let dir = fdl_core::vfs::temp_dir().join(format!("quiet-sheet-pic-{}", uuid::Uuid::new_v4()));
+        fdl_core::vfs::create_dir_all(&dir).unwrap();
+        let file = dir.join("dot.png");
+        fdl_core::vfs::write(&file, PNG).unwrap();
+        let mut block = sample();
+        block.cells.push(SheetCell { col: 2, row: 0, input: "dot.png".into(), style: None, image: Some(file.to_string_lossy().into_owned()) });
+        let doc = fdl_core::sheet::parse_file(&serde_json::to_string(&block).unwrap(), "图").unwrap();
+        let (editor, mut vcx) = crate::design::kit::test_window(cx, move |window, cx| cx.new(|cx| {
+            let mut e = Editor::new(doc, 0, None, window, cx);
+            e.sheet_file = true;
+            e
+        }));
+        vcx.simulate_resize(size(px(1000.), px(800.)));
+        vcx.update(|window, cx| editor.update(cx, |e, cx| e.open_sheet_file(window, cx)));
+        vcx.run_until_parked();
+        let sheet = editor.read_with(&vcx, |e, _| e.sheets.open.as_ref().map(|o| o.state.clone())).expect("sheet open");
+        let key = file.to_string_lossy().into_owned();
+        let loaded = sheet.read_with(&vcx, |s, _| s.picture(&key).map(|p| p.bytes.clone()));
+        assert_eq!(loaded.as_deref(), Some(PNG), "the picture is read from the path the cell names");
+        let _ = fdl_core::vfs::remove_dir_all(&dir);
     }
 
     #[gpui::test]

@@ -246,6 +246,19 @@ impl SheetState {
         self
     }
 
+    /// Reads and keeps the sheet's pictures through the host (`MediaStore::with_host`), as
+    /// quiet-md's library assets, instead of the `images` folder beside `media_dir`. Loads the
+    /// pictures the sheet already names through the host.
+    pub fn image_store(
+        mut self,
+        load: impl Fn(&str) -> Option<Vec<u8>> + 'static,
+        save: impl Fn(&[u8], &str) -> Result<String, String> + 'static,
+    ) -> Self {
+        self.media = MediaStore::new(None).with_host(load, save);
+        self.load_images();
+        self
+    }
+
     /// The pictures the host knows this sheet needs, read into the store ahead of drawing.
     pub fn load_images(&mut self) {
         let keys: Vec<String> = self

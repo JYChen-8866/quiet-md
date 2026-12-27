@@ -188,6 +188,7 @@ pub fn plan(top: &Path, folder: &Path) -> Result<Plan> {
             Some((DocKind::Doc, true)) => markdown(&mut p, &abs, rel),
             Some((DocKind::Doc, false)) if name.to_ascii_lowercase().ends_with(".xml") => docxml(&mut p, &abs, rel),
             Some((DocKind::Board, _)) => board(&mut p, &abs, rel),
+            Some((DocKind::Sheet, _)) => sheet(&mut p, &abs, rel),
             Some((DocKind::Table, _)) => table(&mut p, &abs, rel),
             _ => None,
         };
@@ -229,6 +230,7 @@ fn docxml(p: &mut Planner, abs: &Path, rel: &str) -> Option<Data> {
                     }
                 }
                 BlockKind::DataTable(t) => if let Some(n) = f(&t.src) { t.src = n; *changed = true },
+                BlockKind::Sheet(sh) => for cell in &mut sh.cells { if let Some(image) = &cell.image && let Some(n) = f(image) { cell.image = Some(n); *changed = true } },
                 BlockKind::Table(t) => for cell in t.rows.iter_mut().flatten() { walk(&mut cell.blocks, f, changed) },
                 _ => {}
             }
@@ -306,6 +308,15 @@ fn board(p: &mut Planner, abs: &Path, rel: &str) -> Option<Data> {
         out = re.replace_all(&out, |_: &regex::Captures| format!("\"path\":{new}")).into_owned();
     }
     (out != text).then(|| Data::Bytes(out.into_bytes()))
+}
+
+/// A `.sheet` file with its picture cells (`image` paths) named from the folder; the rest as written.
+fn sheet(p: &mut Planner, abs: &Path, rel: &str) -> Option<Data> {
+    let text = read_text(abs)?;
+    let mut doc = crate::sheet::parse_file(&text, "").ok()?;
+    let mut changed = false;
+    doc.map_sources(|s| { let n = p.library_src(s, rel); changed |= n.is_some(); n });
+    changed.then(|| Data::Bytes(crate::sheet::write_file(&doc).into_bytes()))
 }
 
 /// A 数据表 file as it is now (a snapshot, SQLite's own), its attachments (`{"path": …}`) named from the folder.

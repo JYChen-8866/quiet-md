@@ -296,6 +296,78 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_host_image_store_keeps_and_reads_cell_pictures(cx: &mut TestAppContext) {
+        use std::cell::RefCell;
+        use std::collections::HashMap;
+        use std::rc::Rc;
+        struct Hosted {
+            sheet: Entity<SheetState>,
+        }
+        impl Render for Hosted {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(crate::Sheet::new(&self.sheet))
+            }
+        }
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::bind_keys(cx);
+        });
+        let files: Rc<RefCell<HashMap<String, Vec<u8>>>> = Rc::default();
+        let opened = |files: &Rc<RefCell<HashMap<String, Vec<u8>>>>| {
+            let (load_files, save_files) = (files.clone(), files.clone());
+            move |window: &mut Window, cx: &mut Context<Hosted>| Hosted {
+                sheet: cx.new(|cx| {
+                    let mut data = Sheet::default();
+                    data.set_image(Pos::new(0, 0), "assets/a.png", "dot.png");
+                    SheetState::with_sheet(data, window, cx).image_store(
+                        move |key| load_files.borrow().get(key).cloned(),
+                        move |bytes, name| {
+                            let key = format!("assets/{name}");
+                            save_files.borrow_mut().insert(key.clone(), bytes.to_vec());
+                            Ok(key)
+                        },
+                    )
+                }),
+            }
+        };
+        let (view, cx) = cx.add_window_view(opened(&files));
+        let sheet = view.read_with(cx, |host, _| host.sheet.clone());
+        sheet.read_with(cx, |view, _| {
+            assert!(view.media.get("assets/a.png").is_none(), "a key the host doesn't have yet draws nothing");
+        });
+        cx.update(|window, cx| {
+            sheet.update(cx, |view, cx| view.place_image(PNG, "dot.png", window, cx).unwrap());
+        });
+        sheet.read_with(cx, |view, _| {
+            assert_eq!(view.sheet().image(Pos::new(0, 0)), Some("assets/dot.png"), "the host names the key");
+            assert!(view.media.get("assets/dot.png").is_some(), "the picture is ready to draw");
+        });
+        assert!(files.borrow().get("assets/dot.png").is_some(), "the host saved the bytes");
+        // A sheet opened with that key reads its bytes from the host.
+        let (view2, cx2) = cx.add_window_view({
+            let (load_files, save_files) = (files.clone(), files.clone());
+            move |window: &mut Window, cx: &mut Context<Hosted>| Hosted {
+                sheet: cx.new(|cx| {
+                    let mut data = Sheet::default();
+                    data.set_image(Pos::new(0, 0), "assets/dot.png", "dot.png");
+                    SheetState::with_sheet(data, window, cx).image_store(
+                        move |key| load_files.borrow().get(key).cloned(),
+                        move |bytes, name| {
+                            let key = format!("assets/{name}");
+                            save_files.borrow_mut().insert(key.clone(), bytes.to_vec());
+                            Ok(key)
+                        },
+                    )
+                }),
+            }
+        });
+        let again = view2.read_with(cx2, |host, _| host.sheet.clone());
+        again.read_with(cx2, |view, _| {
+            assert_eq!(view.picture("assets/dot.png").map(|p| p.bytes.clone()), files.borrow().get("assets/dot.png").cloned(), "the picture loads through the host");
+        });
+    }
+
+    #[gpui_kit::test]
     fn the_builder_turns_parts_of_the_sheet_off(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
 

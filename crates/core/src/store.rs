@@ -2341,7 +2341,11 @@ impl Store {
     /// `text` (a file's contents) as a document.
     fn parse_doc(&self, id: &str, text: &str) -> Result<Document> {
         if self.kind(id) == DocKind::Board { return crate::whiteboard::parse_file(text, &self.markdown_title(id)); }
-        if self.kind(id) == DocKind::Sheet { return crate::sheet::parse_file(text, &self.markdown_title(id)); }
+        if self.kind(id) == DocKind::Sheet {
+            let mut doc = crate::sheet::parse_file(text, &self.markdown_title(id))?;
+            self.sources_here(id, &mut doc, false);
+            return Ok(doc);
+        }
         if self.kind(id) == DocKind::Table { return Ok(crate::table::file_doc(&self.markdown_title(id), &self.index[id].rel)); }
         // an Obsidian Base: a table of its folder's pages, as its views say (the editor reads them)
         if self.index.get(id).is_some_and(Meta::obsidian_base) { return Ok(crate::table::file_doc(&self.markdown_title(id), &self.index[id].rel)); }
@@ -2640,7 +2644,10 @@ impl Store {
     /// it: (source, path relative to its folder).
     fn serialize_with_copies(&self, id: &str, doc: &Document, disk: Option<&str>) -> (String, Vec<(PathBuf, String)>) {
         if self.kind(id) == DocKind::Board { return (crate::whiteboard::write_file(doc), vec![]); }
-        if self.kind(id) == DocKind::Sheet { return (crate::sheet::write_file(doc), vec![]); }
+        if self.kind(id) == DocKind::Sheet {
+            let portable = self.portable_sources(id, doc);
+            return (crate::sheet::write_file(portable.as_ref().unwrap_or(doc)), vec![]);
+        }
         if self.kind(id) == DocKind::Table { return (String::new(), vec![]); }
         if !self.is_markdown(id) {
             let mut portable = self.portable_sources(id, doc);
@@ -4093,7 +4100,11 @@ impl Store {
         let rel = join_rel(&dir, &self.free_name(&dir, &file_name_for(title), Some(DocKind::Sheet.ext(false)), None));
         self.index.insert(id.clone(), Meta { created: t, modified: t, opened: t, rel, ..Default::default() });
         derive_tree(&mut self.index);
-        let text = crate::sheet::write_file(&crate::sheet::file_doc(sheet.clone(), title));
+        let mut sheet = sheet.clone();
+        for cell in &mut sheet.cells {
+            if let Some(image) = &cell.image && let Some(rel) = crate::paths::portable_in(Path::new(image), &self.top_dir) { cell.image = Some(rel) }
+        }
+        let text = crate::sheet::write_file(&crate::sheet::file_doc(sheet, title));
         if let Err(e) = self.write_file(&self.path(&id), text.as_bytes()).and_then(|_| self.save_index()) { self.index.remove(&id); return Err(e); }
         self.record_file_change(&id, None);
         drop(lock);
@@ -5823,6 +5834,34 @@ mod tests {
         let c = s.list().into_iter().find(|e| e.id == copy).unwrap();
         assert_eq!(c.meta.kind, DocKind::Sheet);
         assert!(s.load(&copy).unwrap().blocks[0].kind == d.blocks[0].kind);
+    }
+
+    #[test]
+    fn a_sheet_keeps_its_pictures_in_the_library_assets() {
+        use crate::model::{SheetBlock, SheetCell};
+        let lib = Lib::new("sheet-img");
+        let mut s = lib.open();
+        crate::vfs::create_dir_all(lib.0.join(".assets")).unwrap();
+        crate::vfs::write(lib.0.join(".assets/pic.png"), b"png").unwrap();
+        let sh = SheetBlock { cols: 12, rows: 40, cells: vec![SheetCell { col: 0, row: 0, input: "pic.png".into(), style: None, image: Some(".assets/pic.png".into()) }], ..Default::default() };
+        let id = s.create_sheet_in("图", &sh, None).unwrap();
+        let file = lib.0.join("图.sheet");
+        assert!(crate::vfs::read_to_string(&file).unwrap().contains("\".assets/pic.png\""));
+        // Read in, the path is absolute (an image block's `src` in memory); its sources include it.
+        let mut d = s.load_for_edit(&id, false).unwrap();
+        let at = {
+            let crate::model::BlockKind::Sheet(cur) = &mut d.blocks[0].kind else { panic!("not a sheet") };
+            cur.cells[0].input = "pic2.png".into();
+            cur.cells[0].image.clone().unwrap()
+        };
+        assert!(Path::new(&at).is_absolute() && at.ends_with(".assets/pic.png"), "{at}");
+        assert!(d.asset_sources().contains(&at));
+        s.save(&id, &d).unwrap();
+        // Written back relative, and read back absolute.
+        let text = crate::vfs::read_to_string(&file).unwrap();
+        assert!(text.contains("\".assets/pic.png\"") && !text.contains(&*lib.0.to_string_lossy()), "{text}");
+        let again = s.load(&id).unwrap();
+        assert!(matches!(&again.blocks[0].kind, crate::model::BlockKind::Sheet(sh) if sh.cells[0].image.as_deref().is_some_and(|p| Path::new(p).is_absolute())));
     }
 
     #[test]

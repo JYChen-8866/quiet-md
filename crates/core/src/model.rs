@@ -976,6 +976,8 @@ pub struct SheetCell {
     pub input: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<serde_json::Value>,
+    /// A picture cell: the picture's path in the library's assets the way an image block's `src`
+    /// is written (relative on disk, absolute in memory), and `input` the file name shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
 }
@@ -1388,6 +1390,7 @@ impl Document {
                 match &mut b.kind {
                     BlockKind::Image { src, .. } => if let Some(new) = f(src) { *src = new },
                     BlockKind::File(file) if file.src_kind == "path" => if let Some(new) = f(&file.src) { file.src = new },
+                    BlockKind::Sheet(sh) => for cell in &mut sh.cells { if let Some(image) = &mut cell.image && let Some(new) = f(image) { *image = new } },
                     BlockKind::Table(t) => for cell in t.rows.iter_mut().flatten() { walk(&mut cell.blocks, f) },
                     _ => {}
                 }
@@ -1414,6 +1417,7 @@ impl Document {
             match &b.kind {
                 BlockKind::Image { src, .. } => out.push(src.clone()),
                 BlockKind::File(f) if f.src_kind == "path" => out.push(f.src.clone()),
+                BlockKind::Sheet(sh) => out.extend(sh.cells.iter().filter_map(|c| c.image.clone())),
                 _ => {}
             }
             for r in &b.text.runs {

@@ -53,6 +53,10 @@ fn valid_key(key: &str) -> bool {
 pub struct MediaStore {
     #[cfg(not(target_arch = "wasm32"))]
     dir: Option<PathBuf>,
+    /// The host's own picture store: reads a key's bytes ([`MediaStore::with_host`]).
+    loader: Option<std::rc::Rc<dyn Fn(&str) -> Option<Vec<u8>>>>,
+    /// The host's own picture store: saves bytes under a key.
+    saver: Option<std::rc::Rc<dyn Fn(&[u8], &str) -> Result<String, String>>>,
     /// Decoded pictures by key. `None` for a key whose file is gone or unreadable, so it isn't
     /// looked for again every frame.
     items: HashMap<String, Option<Arc<Image>>>,
@@ -69,8 +73,23 @@ impl MediaStore {
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             dir,
+            loader: None,
+            saver: None,
             items: HashMap::new(),
         }
+    }
+
+    /// Keeps and reads the pictures through the host instead of an `images` folder: `load(key)`
+    /// returns the bytes a cell's key names, `save(bytes, name)` keeps a new picture and returns
+    /// the key the cell names it by (a path in quiet-md's assets folder, say). Keys are the host's.
+    pub fn with_host(
+        mut self,
+        load: impl Fn(&str) -> Option<Vec<u8>> + 'static,
+        save: impl Fn(&[u8], &str) -> Result<String, String> + 'static,
+    ) -> Self {
+        self.loader = Some(std::rc::Rc::new(load));
+        self.saver = Some(std::rc::Rc::new(save));
+        self
     }
 
     /// The picture for `key`, once it has been loaded or saved.
@@ -89,13 +108,22 @@ impl MediaStore {
     }
 
     fn read(&self, key: &str) -> Option<Arc<Image>> {
-        if !valid_key(key) {
-            return None;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        let bytes = std::fs::read(self.dir.as_ref()?.join(key)).ok()?;
-        #[cfg(target_arch = "wasm32")]
-        let bytes: Vec<u8> = return_none()?;
+        let bytes = if let Some(load) = &self.loader {
+            load(key)?
+        } else {
+            if !valid_key(key) {
+                return None;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                std::fs::read(self.dir.as_ref()?.join(key)).ok()?
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = key;
+                return_none()?
+            }
+        };
         let format = sniff(&bytes)?;
         Some(Arc::new(Image {
             format,
@@ -108,6 +136,14 @@ impl MediaStore {
     pub fn save(&mut self, bytes: &[u8], _name: &str) -> Result<String, String> {
         if bytes.len() > MAX_IMAGE_BYTES {
             return Err("Image is too large.".into());
+        }
+        if let Some(save) = &self.saver {
+            let key = save(bytes, _name)?;
+            let image = self
+                .read(&key)
+                .ok_or_else(|| "That file isn’t an image that can be read.".to_string())?;
+            self.items.insert(key.clone(), Some(image));
+            return Ok(key);
         }
         let Some(format) = sniff(bytes) else {
             return Err("That file isn’t an image Tables can read.".into());
