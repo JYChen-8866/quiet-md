@@ -228,8 +228,10 @@ impl R<'_> {
             .cursor_pointer()
             .child(SheetPreview::new(&data))
             .child(edit_btn)
-            .tip_above("点击编辑电子表格", None)
-            .on_click(cx.listener(move |e, _, window, cx| e.open_sheet(id, window, cx)))
+            .tip_above("双击打开电子表格", None)
+            .on_click(cx.listener(move |e, ev: &ClickEvent, window, cx| {
+                if ev.click_count() >= 2 { e.open_sheet(id, window, cx); }
+            }))
             .into_any_element()
     }
 }
