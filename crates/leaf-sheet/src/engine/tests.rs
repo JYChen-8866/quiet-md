@@ -392,6 +392,36 @@ fn copied_formulas_shift_only_relative_references() {
 }
 
 #[test]
+fn deleting_rows_and_columns_shrinks_the_grid() {
+    // A default grid loses the rows and columns deleted, instead of keeping its default size.
+    let mut s = sheet(&[("A1", "1"), ("B2", "2")]);
+    s.splice(Splice { cols: false, at: 1, count: -1 });
+    assert_eq!(s.rows(), 199);
+    s.splice(Splice { cols: true, at: 1, count: -1 });
+    assert_eq!(s.cols(), 25);
+    // A small grid shrinks to what remains: the cells, and a row below a header.
+    let mut small = Sheet::default();
+    small.set_size(8, 30);
+    small.header = true;
+    small.enter(pos("A2"), "x");
+    small.enter(pos("B3"), "y");
+    small.splice(Splice { cols: false, at: 3, count: -1 });
+    assert_eq!((small.cols(), small.rows()), (8, 29));
+    small.splice(Splice { cols: false, at: 1, count: -100 });
+    assert_eq!((small.cols(), small.rows()), (8, 2), "the header and one row below it stay");
+    small.splice(Splice { cols: true, at: 0, count: -100 });
+    assert_eq!(small.cols(), 1);
+    // Inserting adds the count, without growing past the cells unless they reach the edge.
+    let mut add = Sheet::default();
+    add.set_size(8, 30);
+    add.enter(pos("A1"), "x");
+    add.splice(Splice { cols: false, at: 1, count: 2 });
+    assert_eq!(add.rows(), 32);
+    add.splice(Splice { cols: true, at: 2, count: 1 });
+    assert_eq!(add.cols(), 9);
+}
+
+#[test]
 fn formulas_follow_inserted_and_deleted_rows() {
     let base = sheet(&[
         ("A1", "1"),

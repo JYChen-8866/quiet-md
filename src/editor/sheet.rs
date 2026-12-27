@@ -317,6 +317,64 @@ mod tests {
     }
 
     #[gpui::test]
+    fn dragging_the_scrollbar_brings_the_cells_into_view(cx: &mut TestAppContext) {
+        let mut block = sample();
+        block.rows = 120;
+        block.cells.push(SheetCell { col: 0, row: 100, input: "far".into(), style: None, image: None });
+        let doc = fdl_core::sheet::parse_file(&serde_json::to_string(&block).unwrap(), "预算").unwrap();
+        let (editor, mut vcx) = crate::design::kit::test_window(cx, move |window, cx| cx.new(|cx| {
+            let mut e = Editor::new(doc, 0, None, window, cx);
+            e.sheet_file = true;
+            e
+        }));
+        vcx.simulate_resize(size(px(1000.), px(800.)));
+        vcx.update(|window, cx| editor.update(cx, |e, cx| e.open_sheet_file(window, cx)));
+        vcx.run_until_parked();
+        vcx.update(|window, cx| { window.refresh(); let a = window.draw(cx); a.clear(cx); });
+        let sheet = editor.read_with(&vcx, |e, _| e.sheets.open.as_ref().map(|o| o.state.clone())).expect("sheet open");
+        let before = sheet.read_with(&vcx, |s, _| s.band);
+        assert!(before.rows.1 < 50, "starts at the top: {before:?}");
+        // A scrollbar drag sets the shared offset and notifies the sheet; the next render reads it.
+        vcx.update(|_, cx| sheet.update(cx, |s, cx| {
+            let [x, _, w, h] = s.scrollbar.get();
+            s.scrollbar.set([x, 100.0 * 24.0, w, h]);
+            s.sync_scrollbar();
+            cx.notify();
+        }));
+        vcx.run_until_parked();
+        vcx.update(|window, cx| { window.refresh(); let a = window.draw(cx); a.clear(cx); });
+        let (scroll, band) = sheet.read_with(&vcx, |s, _| (s.scroll, s.band));
+        assert!(scroll[1] > 0.0, "scrolled down: {scroll:?}");
+        assert!(band.rows.0 > before.rows.0 && band.rows.0 <= 100 && band.rows.1 > 100, "the band follows the offset: {band:?}");
+    }
+
+    #[gpui::test]
+    fn deleting_a_row_shrinks_the_sheet_file(cx: &mut TestAppContext) {
+        let doc = fdl_core::sheet::parse_file(&serde_json::to_string(&sample()).unwrap(), "预算").unwrap();
+        let (editor, mut vcx) = crate::design::kit::test_window(cx, move |window, cx| cx.new(|cx| {
+            let mut e = Editor::new(doc, 0, None, window, cx);
+            e.sheet_file = true;
+            e
+        }));
+        vcx.simulate_resize(size(px(1000.), px(800.)));
+        vcx.update(|window, cx| editor.update(cx, |e, cx| e.open_sheet_file(window, cx)));
+        vcx.run_until_parked();
+        let sheet = editor.read_with(&vcx, |e, _| e.sheets.open.as_ref().map(|o| o.state.clone())).expect("sheet open");
+        // 删除行 on the third row: the grid loses the row instead of staying at its default 200.
+        vcx.update(|window, cx| sheet.update(cx, |s, cx| {
+            s.select(Pos::new(0, 2), Pos::new(0, 2));
+            assert!(s.command("delete-rows", window, cx));
+        }));
+        vcx.run_until_parked();
+        vcx.update(|window, cx| { window.refresh(); let a = window.draw(cx); a.clear(cx); });
+        let doc = editor.read_with(&vcx, |e, _| e.core.doc.clone());
+        let BlockKind::Sheet(stored) = &doc.blocks[0].kind else { panic!("not a sheet") };
+        assert_eq!((stored.cols, stored.rows), (12, 39), "the row is gone from the grid's size");
+        let back = fdl_core::sheet::parse_file(&fdl_core::sheet::write_file(&doc), "预算").unwrap();
+        assert!(matches!(&back.blocks[0].kind, BlockKind::Sheet(sh) if (sh.cols, sh.rows) == (12, 39)), "saved and reopened, the smaller grid stays");
+    }
+
+    #[gpui::test]
     fn sheet_block_previews_and_edits_write_back(cx: &mut TestAppContext) {
         let block = Block::new(BlockKind::Sheet(sample()), RichText::default());
         let id = block.id;

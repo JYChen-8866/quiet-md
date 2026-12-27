@@ -447,15 +447,21 @@ impl Sheet {
                     .collect(),
             );
         }
-        let resize = |n: u32, min: u32, max: u32| {
-            (i64::from(n) + edit.count).clamp(i64::from(min), i64::from(max)) as u32
-        };
+        // Deleting shrinks the grid (keeping room for the cells that remain, a header with a
+        // row below it, and at least 1); adding grows it by the count.
+        let used_cols = self.cells.last_key_value().map_or(0, |(p, _)| p.col + 1);
+        let used_rows = self.cells.keys().map(|p| p.row + 1).max().unwrap_or(0);
         if edit.cols {
-            self.cols = resize(self.cols, START_COLS, MAX_COLS);
+            let floor = used_cols.max(1);
+            self.cols = (i64::from(self.cols) + edit.count).clamp(i64::from(floor), i64::from(MAX_COLS)) as u32;
         } else {
-            self.rows = resize(self.rows, START_ROWS, MAX_ROWS);
+            let floor = used_rows.max(if self.header { 2 } else { 1 });
+            self.rows = (i64::from(self.rows) + edit.count).clamp(i64::from(floor), i64::from(MAX_ROWS)) as u32;
         }
-        self.grow();
+        // Adding rows or columns when the cells reach the grid's edge leaves room past it, as typing there does.
+        if edit.count > 0 && (used_cols >= self.cols || used_rows >= self.rows) {
+            self.grow();
+        }
     }
 
     /// Whether a cell's formula reads down several rows.

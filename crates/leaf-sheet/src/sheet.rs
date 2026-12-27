@@ -312,16 +312,21 @@ impl SheetState {
     }
 
     /// Takes a scroll offset dragged on the scrollbars, and republishes the scroll range they
-    /// cover for the current viewport.
+    /// cover for the current viewport. The visible band follows the offset, as it does when the
+    /// grid scrolls by wheel or keys.
     pub fn sync_scrollbar(&mut self) {
         let [_, _, w, h] = self.viewport.get();
         let [max_x, max_y] = grid::scroll_max(self, [w, h]);
         let [x, y, ..] = self.scrollbar.get();
+        let before = self.scroll;
         if [x, y] != self.scroll {
             self.scroll = [x.clamp(0.0, max_x), y.clamp(0.0, max_y)];
         } else {
             self.scroll[0] = self.scroll[0].clamp(0.0, max_x);
             self.scroll[1] = self.scroll[1].clamp(0.0, max_y);
+        }
+        if self.scroll != before {
+            self.band = grid::band(self);
         }
         self.scrollbar
             .set([self.scroll[0], self.scroll[1], w + max_x, h + max_y]);
