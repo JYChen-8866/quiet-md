@@ -277,6 +277,15 @@ impl Sheet {
         self.rows
     }
 
+    /// Restores a saved grid's size (a snapshot's `cols` / `rows`): at least one row and
+    /// column and at least room for every cell it holds, capped at `MAX_COLS` / `MAX_ROWS`.
+    /// A zero keeps this sheet's size for that axis.
+    pub fn set_size(&mut self, cols: u32, rows: u32) {
+        let (used_cols, used_rows) = self.used();
+        self.cols = if cols == 0 { self.cols } else { cols }.max(used_cols).clamp(1, MAX_COLS);
+        self.rows = if rows == 0 { self.rows } else { rows }.max(used_rows).clamp(1, MAX_ROWS);
+    }
+
     pub fn cells(&self) -> &BTreeMap<Pos, Cell> {
         &self.cells
     }

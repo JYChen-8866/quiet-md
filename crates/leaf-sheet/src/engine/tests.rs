@@ -23,6 +23,25 @@ fn sheet(cells: &[(&str, &str)]) -> Sheet {
     s
 }
 
+#[test]
+fn set_size_restores_a_saved_grid_and_covers_its_cells() {
+    let mut s = sheet(&[("B2", "7")]);
+    s.set_size(9, 35);
+    assert_eq!((s.cols(), s.rows()), (9, 35));
+    // A zero keeps the default size; a size past the grid clamps; cells keep their room.
+    let (dc, dr) = (Sheet::default().cols(), Sheet::default().rows());
+    let mut d = Sheet::default();
+    d.set_size(0, 0);
+    assert_eq!((d.cols(), d.rows()), (dc, dr));
+    let mut c = Sheet::default();
+    c.enter(Pos::new(30, 260), "far");
+    c.set_size(4, 4);
+    assert!(c.cols() >= 31 && c.rows() >= 261, "{} × {}", c.cols(), c.rows());
+    let mut big = Sheet::default();
+    big.set_size(u32::MAX, u32::MAX);
+    assert_eq!((big.cols(), big.rows()), (702, 100_000));
+}
+
 fn calc(s: &Sheet) -> Calc {
     let mut c = Calc::default();
     c.run(s, now());

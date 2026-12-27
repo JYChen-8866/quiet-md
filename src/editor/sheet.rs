@@ -78,6 +78,8 @@ pub fn sheet_data(block: &SheetBlock) -> SheetData {
             Cell { input: cell.input.as_str().into(), style, image: cell.image.as_deref().map(Into::into) },
         );
     }
+    // A snapshot keeps its grid size (the default is 26 × 200, larger than some sheets): restore it.
+    sheet.set_size(block.cols, block.rows);
     sheet
 }
 
@@ -240,10 +242,11 @@ mod tests {
     use gpui::{px, size, AppContext, TestAppContext};
     use leaf_sheet::Pos;
 
+    /// A grid unlike the component's 26 × 200 default, ending in empty rows and columns.
     fn sample() -> SheetBlock {
         SheetBlock {
-            cols: 26,
-            rows: 200,
+            cols: 12,
+            rows: 40,
             header: true,
             widths: vec![(0, 140.0)],
             cells: vec![
@@ -259,11 +262,20 @@ mod tests {
     #[test]
     fn snapshot_round_trips_through_leaf_sheet() {
         let block = sample();
+        assert_ne!((block.cols, block.rows), (26, 200), "a size unlike the component's default");
         let data = sheet_data(&block);
         assert!(data.header);
+        assert_eq!((data.cols(), data.rows()), (block.cols, block.rows), "the saved size is restored, not the default");
         assert_eq!(data.input(Pos::new(1, 2)), "=B2+2");
         assert_eq!(data.width(0), 140.0);
-        assert_eq!(snapshot(&data), block);
+        assert_eq!(snapshot(&data), block, "trailing empty rows and columns stay");
+        // A block without a size (an older or hand-written snapshot) keeps the component's default.
+        let bare = SheetBlock { cols: 0, rows: 0, ..sample() };
+        assert_eq!((snapshot(&sheet_data(&bare)).cols, snapshot(&sheet_data(&bare)).rows), (26, 200));
+        // Cells beyond the saved size keep their room.
+        let tight = SheetBlock { cols: 4, rows: 4, cells: vec![SheetCell { col: 9, row: 24, input: "x".into(), style: None, image: None }], ..Default::default() };
+        let back = snapshot(&sheet_data(&tight));
+        assert!(back.cols >= 10 && back.rows >= 25, "{} × {}", back.cols, back.rows);
     }
 
     #[gpui::test]
@@ -286,6 +298,13 @@ mod tests {
         let id = editor.read_with(&vcx, |e, _| e.core.doc.blocks[0].id);
         let stored = editor.read_with(&vcx, |e, _| match &e.core.block(id).unwrap().kind { BlockKind::Sheet(sh) => sh.clone(), _ => panic!("not a sheet") });
         assert!(stored.cells.iter().any(|c| c.col == 0 && c.row == 0 && c.style.is_some()), "the edit reaches the block: {stored:?}");
+        assert_eq!((stored.cols, stored.rows), (12, 40), "editing a cell keeps the grid's size");
+        // Saved and reopened, the file still has its size and its edit.
+        let doc = editor.read_with(&vcx, |e, _| e.core.doc.clone());
+        let back = fdl_core::sheet::parse_file(&fdl_core::sheet::write_file(&doc), "预算").unwrap();
+        let BlockKind::Sheet(back) = &back.blocks[0].kind else { panic!("not a sheet") };
+        assert_eq!((back.cols, back.rows), (stored.cols, stored.rows));
+        assert_eq!(back, &stored);
         // Esc closes the editing view (a standalone file then leaves, as a board or table file does).
         vcx.simulate_keystrokes("escape");
         vcx.run_until_parked();
@@ -317,6 +336,10 @@ mod tests {
         let stored = editor.read_with(&vcx, |e, _| match &e.core.block(id).unwrap().kind { BlockKind::Sheet(sh) => sh.clone(), _ => panic!("not a sheet") });
         let bold = stored.cells.iter().find(|c| c.col == 0 && c.row == 0).and_then(|c| c.style.clone()).and_then(|v| v.get("bold").and_then(|b| b.as_bool())).unwrap_or(false);
         assert!(bold, "the sheet edit reaches the document block: {stored:?}");
+        assert_eq!((stored.cols, stored.rows), (12, 40), "an inline sheet keeps its size through an edit");
+        let doc = editor.read_with(&vcx, |e, _| e.core.doc.clone());
+        let back = fdl_core::docxml::parse(&fdl_core::docxml::serialize(&doc)).unwrap();
+        assert!(matches!(&back.blocks[0].kind, BlockKind::Sheet(sh) if (sh.cols, sh.rows) == (12, 40) && *sh == stored));
         // Esc with nothing left to cancel closes the editing view and comes back to the page.
         vcx.simulate_keystrokes("escape");
         vcx.run_until_parked();

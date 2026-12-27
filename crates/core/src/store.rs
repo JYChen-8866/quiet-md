@@ -5789,11 +5789,11 @@ mod tests {
         let lib = Lib::new("sheet");
         let mut s = lib.open();
         let folder = s.create_folder("表格", None).unwrap();
-        let sh = SheetBlock { cols: 26, rows: 50, header: true, widths: vec![(0, 140.0)], cells: vec![SheetCell { col: 0, row: 0, input: "Item".into(), style: None, image: None }] };
+        let sh = SheetBlock { cols: 12, rows: 40, header: true, widths: vec![(0, 140.0)], cells: vec![SheetCell { col: 0, row: 0, input: "Item".into(), style: None, image: None }] };
         let id = s.create_sheet_in("预算", &sh, Some(&folder)).unwrap();
         let file = lib.0.join("表格/预算.sheet");
         let text = crate::vfs::read_to_string(&file).unwrap();
-        assert!(text.starts_with("{") && text.contains("\"input\": \"Item\""), "{text}");
+        assert!(text.starts_with("{") && text.contains("\"input\": \"Item\"") && text.contains("\"cols\": 12") && text.contains("\"rows\": 40"), "{text}");
         // The one cell as a version of itself: saving is rewriting the file.
         let mut d = s.load_for_edit(&id, false).unwrap();
         let crate::model::BlockKind::Sheet(cur) = &mut d.blocks[0].kind else { panic!("not a sheet") };
@@ -5802,11 +5802,13 @@ mod tests {
         s.save(&id, &d).unwrap();
         let file = lib.0.join("表格/年预算.sheet");
         assert!(file.fs_is_file() && !lib.0.join("表格/预算.sheet").fs_exists());
+        let saved = crate::vfs::read_to_string(&file).unwrap();
+        assert!(saved.contains("\"cols\": 12") && saved.contains("\"rows\": 40"), "saving a cell keeps the size: {saved}");
         let e = s.list().into_iter().find(|e| e.id == id).unwrap();
         assert_eq!((e.meta.kind, e.title.as_str(), e.meta.parent.as_deref()), (DocKind::Sheet, "年预算", Some(folder.as_str())));
         // An outside edit is taken in; an emptied file is a writer caught mid-write.
         let again = s.load(&id).unwrap();
-        assert!(matches!(&again.blocks[0].kind, crate::model::BlockKind::Sheet(back) if back.cells.len() == 2));
+        assert!(matches!(&again.blocks[0].kind, crate::model::BlockKind::Sheet(back) if back.cells.len() == 2 && back.cols == 12 && back.rows == 40));
         crate::vfs::write(&file, "").unwrap();
         assert!(s.refresh_external(&id).is_err());
         crate::vfs::write(&file, crate::sheet::write_file(&d)).unwrap();
