@@ -291,6 +291,9 @@ mod tests {
         vcx.simulate_resize(size(px(1000.), px(800.)));
         vcx.update(|window, cx| editor.update(cx, |e, cx| e.open_sheet_file(window, cx)));
         vcx.run_until_parked();
+        // Before the first frame the visible band already covers the grid, not just its background.
+        let band = editor.read_with(&vcx, |e, _| e.sheets.open.as_ref().map(|o| o.state.read_with(&vcx, |s, _| s.band)));
+        assert!(band.is_some_and(|b| b.cols.1 > 1 && b.rows.1 > 1), "the first frame draws the grid: {band:?}");
         vcx.update(|window, cx| { window.refresh(); let a = window.draw(cx); a.clear(cx); });
         assert!(editor.read_with(&vcx, |e, _| e.sheet_open()), "the standalone sheet opens at once");
         let sheet = editor.read_with(&vcx, |e, _| e.sheets.open.as_ref().map(|o| o.state.clone())).expect("sheet open");

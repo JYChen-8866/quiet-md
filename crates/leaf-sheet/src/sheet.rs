@@ -228,6 +228,14 @@ impl SheetState {
         this.clamp_selection();
         this.load_images();
         this.recalc();
+        // Seed the viewport from the window so the first frame already draws the grid's
+        // visible band; with the empty default band a new sheet painted only its background
+        // for one frame before the grid's prepaint measured it. The prepaint corrects the
+        // viewport to the grid's own bounds once it runs.
+        let vp = window.viewport_size();
+        this.viewport.set([0.0, 0.0, f32::from(vp.width), f32::from(vp.height)]);
+        this.sync_scrollbar();
+        this.band = grid::band(&this);
         this
     }
 
